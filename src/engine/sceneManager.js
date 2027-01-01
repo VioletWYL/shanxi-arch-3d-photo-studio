@@ -36,6 +36,10 @@ export class SceneManager {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.container.appendChild(this.renderer.domElement);
 
+    // Pre-initialize band-limited PBR materials with maximum hardware anisotropic filtering (up to 16x)
+    const maxAniso = this.renderer.capabilities.getMaxAnisotropy ? this.renderer.capabilities.getMaxAnisotropy() : 16;
+    getPBRMaterials(maxAniso);
+
     // Physical Sky + PMREM IBL + Shanxi Mountain Horizon
     this.atmosphere = new AtmosphereSystem(this.scene, this.renderer);
 

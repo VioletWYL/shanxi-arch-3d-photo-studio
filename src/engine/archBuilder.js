@@ -115,10 +115,12 @@ function buildXiaoxitian() {
   const mats = getArchMaterials();
   const g = new THREE.Group();
 
-  // Phoenix Hill stepped mountain terrace extending cleanly to front viewing rail (z=+18.5)
-  const hill = new THREE.Mesh(new THREE.BoxGeometry(34, 3.2, 32), mats.cliffRock);
-  hill.position.set(0, 1.6, 3.0);
-  g.add(hill);
+  // Phoenix Hill stepped mountain cliff base + smooth stone-paved summit courtyard cap (zero striped rock moire!)
+  const hill = new THREE.Mesh(new THREE.BoxGeometry(40, 3.04, 34), mats.cliffRock);
+  hill.position.set(0, 1.52, 3.0);
+  const deckSlab = new THREE.Mesh(new THREE.BoxGeometry(40.2, 0.16, 34.2), mats.stoneLight);
+  deckSlab.position.set(0, 3.12, 3.0);
+  g.add(hill, deckSlab);
 
   // Main Hall with open central doorway & gilded suspended sculpture interior
   const hall = buildConfigurableHall({
@@ -141,25 +143,27 @@ function buildXiaoxitian() {
   hall.position.y = 3.2;
   g.add(hall);
 
-  // Flanking Ming side halls (文殊殿/普贤殿) framing the summit courtyard
-  [-11.5, 11.5].forEach((sx) => {
-    const side = new THREE.Mesh(new THREE.BoxGeometry(4.2, 4.2, 11), mats.wallRed);
-    side.position.set(sx, 5.3, 7.5);
+  // Flanking Ming side halls (文殊殿/普贤殿) spaced cleanly outside main hall eaves (+0.75m gap!)
+  [-14.2, 14.2].forEach((sx) => {
+    const sidePod = new THREE.Mesh(new THREE.BoxGeometry(5.0, 0.4, 10.2), mats.brickGrey);
+    sidePod.position.set(sx, 3.4, 9.6);
+    const side = new THREE.Mesh(new THREE.BoxGeometry(4.4, 4.0, 9.6), mats.wallRed);
+    side.position.set(sx, 5.6, 9.6);
     const sRoof = createChineseRoof({
-      width: 4.2,
-      depth: 11,
-      height: 2.2,
-      eaveOverhang: 1.0,
+      width: 4.4,
+      depth: 9.6,
+      height: 2.15,
+      eaveOverhang: 0.85,
       style: 'hipGable',
-      chiwenScale: 0.6,
+      chiwenScale: 0.55,
     });
-    sRoof.position.set(sx, 7.4, 7.5);
-    g.add(side, sRoof);
+    sRoof.position.set(sx, 7.6, 9.6);
+    g.add(sidePod, side, sRoof);
   });
 
   // Front cliff balustrade at east edge
-  const rail = new THREE.Mesh(new THREE.BoxGeometry(24, 1.0, 0.4), mats.brickGrey);
-  rail.position.set(0, 3.7, 18.6);
+  const rail = new THREE.Mesh(new THREE.BoxGeometry(36, 0.95, 0.42), mats.stoneLight);
+  rail.position.set(0, 3.68, 19.6);
   g.add(rail);
 
   return g;
@@ -202,11 +206,11 @@ function buildJinci() {
   water.position.set(0, 0.72, 21.5);
   g.add(poolOuter, water);
 
-  // Iconic Cruciform Yuzhao Flying Bridge (十字形鱼沼飞梁)
+  // Iconic Cruciform Yuzhao Flying Bridge (十字形鱼沼飞梁, slight Y offset prevents coplanar Z-fighting)
   const bridgeMain = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.45, 16.2), mats.stoneLight);
   bridgeMain.position.set(0, 1.35, 21.5);
   const bridgeCross = new THREE.Mesh(new THREE.BoxGeometry(16.6, 0.45, 3.8), mats.stoneLight);
-  bridgeCross.position.set(0, 1.35, 21.5);
+  bridgeCross.position.set(0, 1.335, 21.5);
   g.add(bridgeMain, bridgeCross);
 
   // 34 octagonal stone bridge piers
@@ -425,9 +429,9 @@ function buildXuankong() {
   bridgeRail.position.set(0, shelfY + 3.9, 1.2);
   g.add(bridge, bridgeRail);
 
-  // Upper Sanjiao Hall tucked high on cliff
+  // Upper Sanjiao Hall tucked cleanly high on cliff above South Pavilion 3rd-story roof
   const sanjiao = buildPav(-6.5, 7.6, 1);
-  sanjiao.position.set(-6.5, shelfY + 9.2, -1.2);
+  sanjiao.position.set(-6.5, shelfY + 12.2, -1.2);
   g.add(sanjiao);
 
   return g;
@@ -488,6 +492,7 @@ function buildFeiyunlou() {
 
     const roofB = roofA.clone();
     roofB.rotation.y = Math.PI / 2;
+    roofB.position.y = roofA.position.y + 0.035; // Prevent coplanar Z-fighting at cruciform intersection
     g.add(roofA, roofB);
   });
 
@@ -508,19 +513,19 @@ function buildShuanglin() {
   const mats = getArchMaterials();
   const g = new THREE.Group();
 
-  // Fortified Rammed-Earth Castle Walls (夯土堡墙)
+  // Fortified Rammed-Earth Castle Walls (夯土堡墙 — widened to cleanly enclose flanking halls)
   const wallH = 6.2;
-  const backW = new THREE.Mesh(new THREE.BoxGeometry(36, wallH, 1.8), mats.wallRamEarth);
+  const backW = new THREE.Mesh(new THREE.BoxGeometry(42, wallH, 1.8), mats.wallRamEarth);
   backW.position.set(0, wallH / 2, -22);
   const leftW = new THREE.Mesh(new THREE.BoxGeometry(1.8, wallH, 46), mats.wallRamEarth);
-  leftW.position.set(-18, wallH / 2, 0);
+  leftW.position.set(-20.5, wallH / 2, 0);
   const rightW = leftW.clone();
-  rightW.position.x = 18;
+  rightW.position.x = 20.5;
   // Front wall split by castle gate
-  const fL = new THREE.Mesh(new THREE.BoxGeometry(14, wallH, 1.8), mats.wallRamEarth);
-  fL.position.set(-11, wallH / 2, 23);
+  const fL = new THREE.Mesh(new THREE.BoxGeometry(16.5, wallH, 1.8), mats.wallRamEarth);
+  fL.position.set(-12.5, wallH / 2, 23);
   const fR = fL.clone();
-  fR.position.x = 11;
+  fR.position.x = 12.5;
   g.add(backW, leftW, rightW, fL, fR);
 
   // 1st Courtyard: Tianwang Hall (天王殿)
@@ -556,7 +561,7 @@ function buildShuanglin() {
   shijia.position.set(0, 0, -2.5);
   g.add(shijia);
 
-  // East Side Hall: Qianfo Hall (千佛殿 — Weituo statue + 2027/2028 half-closed scaffolding!)
+  // East Side Hall: Qianfo Hall (千佛殿 — spaced cleanly clear of Sakyamuni Hall eaves!)
   const qianfo = buildConfigurableHall({
     width: 12,
     depth: 6.5,
@@ -572,10 +577,10 @@ function buildShuanglin() {
     podiumExtendFront: 1.0,
   });
   qianfo.rotation.y = -Math.PI / 2;
-  qianfo.position.set(11.5, 0, -2.5);
+  qianfo.position.set(14.2, 0, -2.5);
   g.add(qianfo);
 
-  // West Side Hall: Pusa Hall (菩萨殿)
+  // West Side Hall: Pusa Hall (菩萨殿 — spaced cleanly clear of Sakyamuni Hall eaves!)
   const pusa = buildConfigurableHall({
     width: 12,
     depth: 6.5,
@@ -589,7 +594,7 @@ function buildShuanglin() {
     podiumExtendFront: 1.0,
   });
   pusa.rotation.y = Math.PI / 2;
-  pusa.position.set(-11.5, 0, -2.5);
+  pusa.position.set(-14.2, 0, -2.5);
   g.add(pusa);
 
   // Rear Hall (大雄宝殿)
@@ -1026,6 +1031,7 @@ function buildHoutuci() {
     rA.position.y = lv.y + lv.h;
     const rB = rA.clone();
     rB.rotation.y = Math.PI / 2;
+    rB.position.y = rA.position.y + 0.035; // Prevent coplanar Z-fighting at cruciform intersection
     qf.add(body, rA, rB);
   });
   const plaque = makePlaqueMesh('秋风楼', 2.8, 1.0);
@@ -1034,7 +1040,7 @@ function buildHoutuci() {
   qf.position.set(0, 0, -4);
   g.add(qf);
 
-  // Iconic 3-stage Pin-character Opera Stage (品字三连戏台) at z = +14
+  // Iconic 3-stage Pin-character Opera Stage (品字三连戏台 — cleanly separated eaves!)
   const makeStage = (x, z, w, d, h) => {
     const st = new THREE.Group();
     const base = new THREE.Mesh(new THREE.BoxGeometry(w, 1.8, d), mats.brickGrey);
@@ -1049,7 +1055,7 @@ function buildHoutuci() {
       width: w,
       depth: d,
       height: 2.3,
-      eaveOverhang: 1.1,
+      eaveOverhang: 0.95,
       style: 'hipGable',
       chiwenScale: 0.55,
     });
@@ -1058,10 +1064,10 @@ function buildHoutuci() {
     st.position.set(x, 0, z);
     return st;
   };
-  // Front large center stage + rear twin flanking stages forming 「品」!
-  g.add(makeStage(0, 17.5, 7.6, 6.4, 3.6));
-  g.add(makeStage(-5.2, 11.4, 6.2, 5.4, 3.3));
-  g.add(makeStage(5.2, 11.4, 6.2, 5.4, 3.3));
+  // Front large center stage + rear twin flanking stages forming 「品」 with crisp eave breathing room!
+  g.add(makeStage(0, 19.6, 7.6, 6.4, 3.6));
+  g.add(makeStage(-6.2, 11.4, 6.2, 5.4, 3.3));
+  g.add(makeStage(6.2, 11.4, 6.2, 5.4, 3.3));
 
   return g;
 }

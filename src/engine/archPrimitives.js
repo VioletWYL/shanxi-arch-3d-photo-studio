@@ -89,10 +89,13 @@ function getChiwenGeometry() {
 }
 
 /**
- * Create a curved sweeping Chinese roof (庑殿顶 / 歇山顶) with:
- *  - Concave curve (举折) & upturned flying eaves (翼角起翘)
- *  - Instanced exposed round rafters (圆椽) & square flying rafters (飞椽) beneath eaves!
- *  - Sculpted S-curve Chiwen (鸱吻) & miniature roof beasts (垂脊走兽) along hip ridges!
+ * Create a curved sweeping Chinese roof (庑殿顶 / 歇山顶) — v2.1 Zero-Clipping Watertight Geometry:
+ *  - Auto long-axis alignment (when depth > width, ridge ALWAYS runs along the longer side!)
+ *  - True two-part watertight hipGable (歇山顶): lower 4-sided concave hip skirt + upper 2-slope
+ *    constant-width gable roof + contour-matched recessed 山花板 & 博风板 (ZERO piercing!)
+ *  - Curved TubeGeometry hip ridges (垂脊/戗脊) hugging the exact concave roof surface (ZERO hovering!)
+ *  - Band-limited real-world UV scaling paired with smooth sinusoidal PBR textures (ZERO moire!)
+ *  - Tucked soffit & instanced exposed circular rafters (圆椽) staying strictly beneath the roof shell
  */
 export function createChineseRoof({
   width,
@@ -107,222 +110,400 @@ export function createChineseRoof({
   ridgeTrimMat = null,
 }) {
   const mats = getArchMaterials();
+  const outerGroup = new THREE.Group();
   const group = new THREE.Group();
 
-  const totalW = width + eaveOverhang * 2;
-  const totalD = depth + eaveOverhang * 2;
-  const ridgeLen =
-    style === 'hip'
-      ? Math.max(width * 0.52, totalW - totalD * 0.85)
-      : Math.max(width * 0.72, totalW - totalD * 0.46);
+  // Auto-orient ridge along the longer horizontal dimension so narrow side halls never break!
+  const swapAxes = depth > width + 0.05;
+  const W = swapAxes ? depth : width;
+  const D = swapAxes ? width : depth;
+  if (swapAxes) {
+    group.rotation.y = Math.PI / 2;
+  }
+  outerGroup.add(group);
 
-  // 1. Curved Parametric Roof Shell (10 height rings x 8 edge subdivisions = silky silhouette!)
-  const rings = 10;
-  const edgeSegs = 8;
-  const ptsPerRing = edgeSegs * 4;
-  const positions = [];
-  const uvs = [];
-  const indices = [];
+  const totalW = W + eaveOverhang * 2;
+  const totalD = D + eaveOverhang * 2;
+  const cornerLiftMax = Math.min(1.05, eaveOverhang * 0.30);
+  const yCurve = (t) => height * Math.pow(Math.max(0, Math.min(1, t)), 1.42);
 
-  for (let r = 0; r <= rings; r++) {
-    const t = r / rings;
-    // Concave authentic Tang/Song jvzhe curve (举折)
-    const yBase = height * Math.pow(t, 1.44);
-    const halfW = THREE.MathUtils.lerp(totalW / 2, ridgeLen / 2, t);
-    const halfD = THREE.MathUtils.lerp(totalD / 2, 0.14, t);
-    const cornerLiftMax = Math.min(1.15, eaveOverhang * 0.34) * Math.pow(1 - t, 2.35);
+  // Band-limited UV repeat scale so tile flutes maintain crisp physical width with zero moire
+  const uScaleW = Math.min(3.0, Math.max(0.75, totalW / 9.2));
+  const uScaleD = Math.min(2.2, Math.max(0.55, totalD / 9.2));
+  const vScale = Math.min(1.15, Math.max(0.45, Math.hypot(totalD * 0.5, height) / 8.5));
 
-    const ringPts = [];
-    for (let i = 0; i < edgeSegs; i++) {
-      const u = i / edgeSegs;
-      const x = THREE.MathUtils.lerp(-halfW, halfW, u);
-      const cf = Math.pow(Math.abs(u * 2 - 1), 3.1);
-      ringPts.push([x, yBase + cornerLiftMax * cf, halfD, u, t]);
+  const rMat = ridgeTrimMat || ridgeMat || mats.ridgeStone;
+  const cMat = chiwenMat || mats.chiwenGold;
+
+  // Helper: build a smooth curved ridge tube hugging an exact array of Vector3 points
+  const addCurvedRidge = (pts, radius = 0.135, addBeasts = false) => {
+    const curve = new THREE.CatmullRomCurve3(pts);
+    const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, 14, radius, 6, false), rMat);
+    group.add(tube);
+
+    if (addBeasts && chiwenScale >= 0.5 && curve.getLength() > 3.2) {
+      const beastCount = curve.getLength() > 5.0 ? 5 : 3;
+      const bScale = Math.min(1.15, chiwenScale);
+      for (let b = 0; b < beastCount; b++) {
+        const bt = 0.68 + (b / Math.max(1, beastCount - 1)) * 0.25;
+        const bp = curve.getPoint(bt);
+        const beast = new THREE.Mesh(
+          new THREE.ConeGeometry(0.105 * bScale, 0.30 * bScale, 6),
+          cMat
+        );
+        beast.position.set(bp.x, bp.y + 0.18 * bScale, bp.z);
+        group.add(beast);
+      }
     }
-    for (let i = 0; i < edgeSegs; i++) {
-      const u = i / edgeSegs;
-      const z = THREE.MathUtils.lerp(halfD, -halfD, u);
-      const cf = Math.pow(Math.abs(u * 2 - 1), 3.1);
-      ringPts.push([halfW, yBase + cornerLiftMax * cf, z, u, t]);
-    }
-    for (let i = 0; i < edgeSegs; i++) {
-      const u = i / edgeSegs;
-      const x = THREE.MathUtils.lerp(halfW, -halfW, u);
-      const cf = Math.pow(Math.abs(u * 2 - 1), 3.1);
-      ringPts.push([x, yBase + cornerLiftMax * cf, -halfD, u, t]);
-    }
-    for (let i = 0; i < edgeSegs; i++) {
-      const u = i / edgeSegs;
-      const z = THREE.MathUtils.lerp(-halfD, halfD, u);
-      const cf = Math.pow(Math.abs(u * 2 - 1), 3.1);
-      ringPts.push([-halfW, yBase + cornerLiftMax * cf, z, u, t]);
+  };
+
+  let mainRidgeSpan = 0;
+
+  if (style === 'hip') {
+    // ==================== CASE A: 庑殿顶 (4-Slope Sweeping Hip Roof) ====================
+    const ridgeLen = Math.max(W * 0.48, totalW - totalD * 0.84);
+    mainRidgeSpan = ridgeLen;
+
+    const rings = 10;
+    const edgeSegs = 8;
+    const ptsPerRing = edgeSegs * 4;
+    const positions = [];
+    const uvs = [];
+    const indices = [];
+
+    for (let r = 0; r <= rings; r++) {
+      const t = r / rings;
+      const yBase = yCurve(t);
+      const halfW = THREE.MathUtils.lerp(totalW / 2, ridgeLen / 2, t);
+      const halfD = THREE.MathUtils.lerp(totalD / 2, 0.14, t);
+      const lift = cornerLiftMax * Math.pow(1 - t, 2.35);
+
+      const ringPts = [];
+      for (let i = 0; i < edgeSegs; i++) {
+        const u = i / edgeSegs;
+        const cf = Math.pow(Math.abs(u * 2 - 1), 3.1);
+        ringPts.push([THREE.MathUtils.lerp(-halfW, halfW, u), yBase + lift * cf, halfD, u * uScaleW, t * vScale]);
+      }
+      for (let i = 0; i < edgeSegs; i++) {
+        const u = i / edgeSegs;
+        const cf = Math.pow(Math.abs(u * 2 - 1), 3.1);
+        ringPts.push([halfW, yBase + lift * cf, THREE.MathUtils.lerp(halfD, -halfD, u), u * uScaleD, t * vScale]);
+      }
+      for (let i = 0; i < edgeSegs; i++) {
+        const u = i / edgeSegs;
+        const cf = Math.pow(Math.abs(u * 2 - 1), 3.1);
+        ringPts.push([THREE.MathUtils.lerp(halfW, -halfW, u), yBase + lift * cf, -halfD, u * uScaleW, t * vScale]);
+      }
+      for (let i = 0; i < edgeSegs; i++) {
+        const u = i / edgeSegs;
+        const cf = Math.pow(Math.abs(u * 2 - 1), 3.1);
+        ringPts.push([-halfW, yBase + lift * cf, THREE.MathUtils.lerp(-halfD, halfD, u), u * uScaleD, t * vScale]);
+      }
+
+      for (const p of ringPts) {
+        positions.push(p[0], p[1], p[2]);
+        uvs.push(p[3], p[4]);
+      }
     }
 
-    for (const p of ringPts) {
-      positions.push(p[0], p[1], p[2]);
-      uvs.push(p[3] * 2.5, p[4] * 1.4);
+    for (let r = 0; r < rings; r++) {
+      for (let s = 0; s < ptsPerRing; s++) {
+        const nextS = (s + 1) % ptsPerRing;
+        const a = r * ptsPerRing + s;
+        const b = r * ptsPerRing + nextS;
+        const c = (r + 1) * ptsPerRing + nextS;
+        const d = (r + 1) * ptsPerRing + s;
+        indices.push(a, b, c, a, c, d);
+      }
     }
+
+    const geom = new THREE.BufferGeometry();
+    geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geom.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geom.setIndex(indices);
+    geom.computeVertexNormals();
+    group.add(new THREE.Mesh(geom, roofMat || mats.roofTile));
+
+    // Four curved hip ridges (垂脊) hugging the exact concave corner valleys!
+    [[-1, 1], [1, 1], [-1, -1], [1, -1]].forEach(([sx, sz]) => {
+      const pts = [];
+      for (let k = 0; k <= 8; k++) {
+        const t = 1 - k / 8; // top ridge -> wing corner
+        const hw = THREE.MathUtils.lerp(totalW / 2, ridgeLen / 2, t);
+        const hd = THREE.MathUtils.lerp(totalD / 2, 0.14, t);
+        const lift = cornerLiftMax * Math.pow(1 - t, 2.35);
+        pts.push(new THREE.Vector3(sx * hw, yCurve(t) + lift + 0.10, sz * hd));
+      }
+      addCurvedRidge(pts, 0.145, true);
+    });
+  } else {
+    // ==================== CASE B: 歇山顶 (Watertight Two-Part Hip-and-Gable) ====================
+    const splitT = 0.44;
+    const splitY = yCurve(splitT);
+    const gableHalfD = THREE.MathUtils.lerp(totalD / 2, 0.12, splitT);
+    const minSideHipInset = Math.max(0.75, eaveOverhang * 0.58);
+    const gableHalfW = Math.min(
+      totalW / 2 - minSideHipInset,
+      Math.max(W * 0.34, totalW / 2 - (totalD / 2 - gableHalfD) * 0.88)
+    );
+    // Authentic slight gable-eave projection (出际) sheltering the recessed 山花板
+    const gableOverX = gableHalfW + Math.min(0.28, minSideHipInset * 0.32);
+    mainRidgeSpan = gableOverX * 2;
+
+    // 1) Lower 4-sided concave hip skirt (t = 0 .. splitT)
+    const lowerRings = 5;
+    const edgeSegs = 8;
+    const ptsPerRing = edgeSegs * 4;
+    const lPos = [];
+    const lUvs = [];
+    const lIdx = [];
+
+    for (let r = 0; r <= lowerRings; r++) {
+      const s = r / lowerRings;
+      const t = s * splitT;
+      const yBase = yCurve(t);
+      const halfW = THREE.MathUtils.lerp(totalW / 2, gableHalfW, s);
+      const halfD = THREE.MathUtils.lerp(totalD / 2, gableHalfD, s);
+      // Corner lift smoothly vanishes at s=1 so the hip-to-gable junction is level & airtight
+      const lift = cornerLiftMax * Math.pow(1 - s, 2.3);
+
+      const ringPts = [];
+      for (let i = 0; i < edgeSegs; i++) {
+        const u = i / edgeSegs;
+        const cf = Math.pow(Math.abs(u * 2 - 1), 3.1);
+        ringPts.push([THREE.MathUtils.lerp(-halfW, halfW, u), yBase + lift * cf, halfD, u * uScaleW, t * vScale]);
+      }
+      for (let i = 0; i < edgeSegs; i++) {
+        const u = i / edgeSegs;
+        const cf = Math.pow(Math.abs(u * 2 - 1), 3.1);
+        ringPts.push([halfW, yBase + lift * cf, THREE.MathUtils.lerp(halfD, -halfD, u), u * uScaleD, t * vScale]);
+      }
+      for (let i = 0; i < edgeSegs; i++) {
+        const u = i / edgeSegs;
+        const cf = Math.pow(Math.abs(u * 2 - 1), 3.1);
+        ringPts.push([THREE.MathUtils.lerp(halfW, -halfW, u), yBase + lift * cf, -halfD, u * uScaleW, t * vScale]);
+      }
+      for (let i = 0; i < edgeSegs; i++) {
+        const u = i / edgeSegs;
+        const cf = Math.pow(Math.abs(u * 2 - 1), 3.1);
+        ringPts.push([-halfW, yBase + lift * cf, THREE.MathUtils.lerp(-halfD, halfD, u), u * uScaleD, t * vScale]);
+      }
+      for (const p of ringPts) {
+        lPos.push(p[0], p[1], p[2]);
+        lUvs.push(p[3], p[4]);
+      }
+    }
+    for (let r = 0; r < lowerRings; r++) {
+      for (let seg = 0; seg < ptsPerRing; seg++) {
+        const nextSeg = (seg + 1) % ptsPerRing;
+        const a = r * ptsPerRing + seg;
+        const b = r * ptsPerRing + nextSeg;
+        const c = (r + 1) * ptsPerRing + nextSeg;
+        const d = (r + 1) * ptsPerRing + seg;
+        lIdx.push(a, b, c, a, c, d);
+      }
+    }
+    const lowerGeo = new THREE.BufferGeometry();
+    lowerGeo.setAttribute('position', new THREE.Float32BufferAttribute(lPos, 3));
+    lowerGeo.setAttribute('uv', new THREE.Float32BufferAttribute(lUvs, 2));
+    lowerGeo.setIndex(lIdx);
+    lowerGeo.computeVertexNormals();
+    group.add(new THREE.Mesh(lowerGeo, roofMat || mats.roofTile));
+
+    // 2) Upper 2-slope concave gable roof (constant X in [-gableOverX, +gableOverX], t = splitT .. 1)
+    const upperRings = 6;
+    const upperCols = 8;
+    const uScaleUpper = Math.min(2.8, Math.max(0.65, (gableOverX * 2) / 9.2));
+
+    [1, -1].forEach((zDir) => {
+      const uPos = [];
+      const uUvs = [];
+      const uIdx = [];
+      for (let r = 0; r <= upperRings; r++) {
+        const s = r / upperRings;
+        const t = splitT + s * (1 - splitT);
+        const y = yCurve(t);
+        const z = zDir * THREE.MathUtils.lerp(gableHalfD, 0.12, s);
+        for (let c = 0; c <= upperCols; c++) {
+          const u = c / upperCols;
+          const x = THREE.MathUtils.lerp(-gableOverX, gableOverX, u);
+          uPos.push(x, y, z);
+          uUvs.push(u * uScaleUpper, t * vScale);
+        }
+      }
+      const stride = upperCols + 1;
+      for (let r = 0; r < upperRings; r++) {
+        for (let c = 0; c < upperCols; c++) {
+          const a = r * stride + c;
+          const b = a + 1;
+          const d = (r + 1) * stride + c;
+          const e = d + 1;
+          if (zDir > 0) {
+            uIdx.push(a, b, e, a, e, d);
+          } else {
+            uIdx.push(a, e, b, a, d, e);
+          }
+        }
+      }
+      const upperGeo = new THREE.BufferGeometry();
+      upperGeo.setAttribute('position', new THREE.Float32BufferAttribute(uPos, 3));
+      upperGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uUvs, 2));
+      upperGeo.setIndex(uIdx);
+      upperGeo.computeVertexNormals();
+      group.add(new THREE.Mesh(upperGeo, roofMat || mats.roofTile));
+    });
+
+    // 3) Contour-Matched Concave Mountain Flower Gable Walls (山花板) — recessed neatly under 出际!
+    const gableShape = new THREE.Shape();
+    // Start at bottom-right (+gableHalfD, splitY) and trace EXACT concave upper roof curve!
+    gableShape.moveTo(gableHalfD - 0.04, splitY - 0.02);
+    for (let r = 1; r <= upperRings; r++) {
+      const s = r / upperRings;
+      const t = splitT + s * (1 - splitT);
+      const gz = THREE.MathUtils.lerp(gableHalfD - 0.04, 0, s);
+      const gy = yCurve(t) - 0.06;
+      gableShape.lineTo(gz, gy);
+    }
+    for (let r = upperRings - 1; r >= 0; r--) {
+      const s = r / upperRings;
+      const t = splitT + s * (1 - splitT);
+      const gz = -THREE.MathUtils.lerp(gableHalfD - 0.04, 0, s);
+      const gy = yCurve(t) - 0.06;
+      gableShape.lineTo(gz, gy);
+    }
+    gableShape.closePath();
+
+    const gableGeo = new THREE.ExtrudeGeometry(gableShape, { depth: 0.22, bevelEnabled: false });
+    gableGeo.translate(0, 0, -0.11);
+
+    [-1, 1].forEach((dir) => {
+      // Recessed warm lacquer/plaster 山花板 strictly inside gableHalfW (ZERO piercing!)
+      const gMesh = new THREE.Mesh(gableGeo, mats.timberRed);
+      gMesh.rotation.y = Math.PI / 2;
+      gMesh.position.set(dir * (gableHalfW - 0.05), 0, 0);
+      group.add(gMesh);
+
+      // Horizontal gable base trim ridge (博脊) sealing the lower hip skirt to the vertical gable
+      const boji = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.22, gableHalfD * 2 + 0.16), rMat);
+      boji.position.set(dir * gableHalfW, splitY + 0.08, 0);
+      group.add(boji);
+
+      // Sculpted decorative pendant (悬鱼) beneath gable apex
+      const xuanyu = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.48, 4), cMat);
+      xuanyu.rotation.x = Math.PI;
+      xuanyu.position.set(dir * (gableOverX - 0.12), height - 0.34, 0);
+      group.add(xuanyu);
+    });
+
+    // 4) Curved Upper Gable Slope Ridges (垂脊) + Lower Corner Hip Ridges (戗脊 + 走兽)
+    [[-1, 1], [1, 1], [-1, -1], [1, -1]].forEach(([sx, sz]) => {
+      // Upper concave gable slope ridge (博风/垂脊)
+      const upperPts = [];
+      for (let k = 0; k <= upperRings; k++) {
+        const s = 1 - k / upperRings;
+        const t = splitT + s * (1 - splitT);
+        const z = sz * THREE.MathUtils.lerp(gableHalfD, 0.12, s);
+        upperPts.push(new THREE.Vector3(sx * (gableOverX - 0.04), yCurve(t) + 0.09, z));
+      }
+      addCurvedRidge(upperPts, 0.115, false);
+
+      // Lower concave corner hip ridge (戗脊) hugging the hip skirt out to the upturned wing corner!
+      const lowerPts = [];
+      for (let k = 0; k <= lowerRings; k++) {
+        const s = 1 - k / lowerRings;
+        const t = s * splitT;
+        const hw = THREE.MathUtils.lerp(totalW / 2, gableHalfW, s);
+        const hd = THREE.MathUtils.lerp(totalD / 2, gableHalfD, s);
+        const lift = cornerLiftMax * Math.pow(1 - s, 2.3);
+        lowerPts.push(new THREE.Vector3(sx * hw, yCurve(t) + lift + 0.10, sz * hd));
+      }
+      addCurvedRidge(lowerPts, 0.135, true);
+    });
   }
 
-  for (let r = 0; r < rings; r++) {
-    for (let s = 0; s < ptsPerRing; s++) {
-      const nextS = (s + 1) % ptsPerRing;
-      const a = r * ptsPerRing + s;
-      const b = r * ptsPerRing + nextS;
-      const c = (r + 1) * ptsPerRing + nextS;
-      const d = (r + 1) * ptsPerRing + s;
-      indices.push(a, b, c, a, c, d);
-    }
-  }
-
-  const geom = new THREE.BufferGeometry();
-  geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geom.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-  geom.setIndex(indices);
-  geom.computeVertexNormals();
-  group.add(new THREE.Mesh(geom, roofMat || mats.roofTile));
-
-  // 2. Dark Eave Soffit Backing + Instanced Exposed Circular Rafters (圆椽) & Eave Fascia (连檐)!
-  const soffit = new THREE.Mesh(
-    new THREE.BoxGeometry(totalW - 0.5, 0.2, totalD - 0.5),
-    mats.timberDark
-  );
-  soffit.position.y = -0.04;
+  // ==================== 2. Tucked Eave Soffit + Exposed Circular Rafters (圆椽) ====================
+  // Keep inner soffit strictly within the wall+mid-eave footprint so it NEVER pokes below upturned wings!
+  const soffitW = Math.max(W, totalW - Math.max(1.2, eaveOverhang * 1.15));
+  const soffitD = Math.max(D, totalD - Math.max(1.2, eaveOverhang * 1.15));
+  const soffit = new THREE.Mesh(new THREE.BoxGeometry(soffitW, 0.18, soffitD), mats.timberDark);
+  soffit.position.y = -0.09;
   group.add(soffit);
 
-  // Add crisp rhythmic exposed rafters projecting beneath front, back, left & right eaves (1 InstancedMesh = 1 draw call!)
-  if (totalW >= 5 && eaveOverhang >= 0.8) {
-    const spacing = 0.52;
-    const countFB = Math.max(6, Math.floor((totalW - 1.2) / spacing));
-    const countLR = Math.max(4, Math.floor((totalD - 1.2) / spacing));
+  // Rhythmic exposed circular rafters (圆椽) tucked cleanly underneath the eave slope!
+  if (W >= 7.5 && D >= 5.5 && eaveOverhang >= 1.2) {
+    const spacing = 0.56;
+    const margin = Math.min(1.4, eaveOverhang * 0.65);
+    const countFB = Math.max(6, Math.floor((totalW - margin * 2) / spacing));
+    const countLR = Math.max(4, Math.floor((totalD - margin * 2) / spacing));
     const totalRafters = (countFB + countLR) * 2;
-    const rLen = Math.min(eaveOverhang * 1.12, 3.8);
-    const rafterGeo = new THREE.CylinderGeometry(0.068, 0.068, rLen, 6);
-    rafterGeo.rotateX(Math.PI / 2); // Align along Z
+    const rLen = Math.min(eaveOverhang * 0.92, 3.2);
+    const rafterGeo = new THREE.CylinderGeometry(0.062, 0.062, rLen, 6);
+    rafterGeo.rotateX(Math.PI / 2);
 
     const inst = new THREE.InstancedMesh(rafterGeo, mats.timberAged, totalRafters);
     const dummy = new THREE.Object3D();
+    dummy.rotation.order = 'YXZ';
     let idx = 0;
 
-    // Front (+Z) & Back (-Z) rafters
+    // Front (+Z) & Back (-Z) rafters sloping cleanly outward & downward beneath eave tiles
     for (let i = 0; i < countFB; i++) {
       const u = countFB > 1 ? i / (countFB - 1) : 0.5;
-      const x = THREE.MathUtils.lerp(-totalW / 2 + 0.6, totalW / 2 - 0.6, u);
+      const x = THREE.MathUtils.lerp(-totalW / 2 + margin, totalW / 2 - margin, u);
       const cf = Math.pow(Math.abs(u * 2 - 1), 3.1);
-      const lift = Math.min(0.85, eaveOverhang * 0.26) * cf;
+      const lift = cornerLiftMax * 0.52 * cf;
 
-      dummy.position.set(x, -0.14 + lift * 0.7, depth / 2 + eaveOverhang * 0.48);
-      dummy.rotation.set(-0.18, 0, 0);
+      dummy.position.set(x, -0.22 + lift, D / 2 + eaveOverhang * 0.36);
+      dummy.rotation.set(0.15, 0, 0);
       dummy.updateMatrix();
       inst.setMatrixAt(idx++, dummy.matrix);
 
-      dummy.position.set(x, -0.14 + lift * 0.7, -depth / 2 - eaveOverhang * 0.48);
-      dummy.rotation.set(0.18, 0, 0);
+      dummy.position.set(x, -0.22 + lift, -D / 2 - eaveOverhang * 0.36);
+      dummy.rotation.set(0.15, Math.PI, 0);
       dummy.updateMatrix();
       inst.setMatrixAt(idx++, dummy.matrix);
     }
 
-    // Left (-X) & Right (+X) rafters
+    // Left (-X) & Right (+X) rafters sloping cleanly outward & downward beneath eave tiles
     for (let i = 0; i < countLR; i++) {
       const u = countLR > 1 ? i / (countLR - 1) : 0.5;
-      const z = THREE.MathUtils.lerp(-totalD / 2 + 0.6, totalD / 2 - 0.6, u);
+      const z = THREE.MathUtils.lerp(-totalD / 2 + margin, totalD / 2 - margin, u);
       const cf = Math.pow(Math.abs(u * 2 - 1), 3.1);
-      const lift = Math.min(0.85, eaveOverhang * 0.26) * cf;
+      const lift = cornerLiftMax * 0.52 * cf;
 
-      dummy.position.set(width / 2 + eaveOverhang * 0.48, -0.14 + lift * 0.7, z);
-      dummy.rotation.set(0, Math.PI / 2, -0.18);
+      dummy.position.set(W / 2 + eaveOverhang * 0.36, -0.22 + lift, z);
+      dummy.rotation.set(0.15, Math.PI / 2, 0);
       dummy.updateMatrix();
       inst.setMatrixAt(idx++, dummy.matrix);
 
-      dummy.position.set(-width / 2 - eaveOverhang * 0.48, -0.14 + lift * 0.7, z);
-      dummy.rotation.set(0, Math.PI / 2, 0.18);
+      dummy.position.set(-W / 2 - eaveOverhang * 0.36, -0.22 + lift, z);
+      dummy.rotation.set(0.15, -Math.PI / 2, 0);
       dummy.updateMatrix();
       inst.setMatrixAt(idx++, dummy.matrix);
     }
     inst.instanceMatrix.needsUpdate = true;
     group.add(inst);
-
-    // Carved eave edge drip trim (连檐瓦当边) along front & back eaves
-    const trimMat = ridgeTrimMat || mats.timberDark;
-    const eaveBarF = new THREE.Mesh(new THREE.BoxGeometry(totalW - 0.3, 0.18, 0.18), trimMat);
-    eaveBarF.position.set(0, -0.05, totalD / 2 - 0.06);
-    const eaveBarB = eaveBarF.clone();
-    eaveBarB.position.z = -totalD / 2 + 0.06;
-    group.add(eaveBarF, eaveBarB);
   }
 
-  // 3. Hip-and-Gable Mountain Flower Panels (歇山山花板 + 博风板)
-  if (style === 'hipGable') {
-    const gableW = totalD * 0.44;
-    const gableH = height * 0.56;
-    const shape = new THREE.Shape();
-    shape.moveTo(-gableW / 2, 0);
-    shape.lineTo(gableW / 2, 0);
-    shape.lineTo(0, gableH);
-    shape.closePath();
-    const gableGeo = new THREE.ExtrudeGeometry(shape, { depth: 0.38, bevelEnabled: false });
-    gableGeo.center();
-    const gableX = ridgeLen / 2;
-    [-1, 1].forEach((dir) => {
-      const gMesh = new THREE.Mesh(gableGeo, mats.timberRed);
-      gMesh.rotation.y = Math.PI / 2;
-      gMesh.position.set(dir * gableX, height - gableH * 0.48, 0);
-      group.add(gMesh);
-    });
-  }
-
-  // 4. Stepped Main Ridge (正脊) + Sculpted S-Curve Dragon-Tail Chiwen (鸱吻)
-  const rMat = ridgeTrimMat || ridgeMat || mats.ridgeStone;
-  const ridge = new THREE.Mesh(new THREE.BoxGeometry(ridgeLen + 0.35, 0.56 * Math.max(0.5, chiwenScale), 0.44), rMat);
-  ridge.position.y = height + 0.25 * Math.max(0.5, chiwenScale);
+  // ==================== 3. Stepped Main Ridge (正脊) + Sculpted S-Curve Chiwen (鸱吻) ====================
+  const ridgeScale = Math.max(0.45, Math.min(1.4, chiwenScale));
+  const ridge = new THREE.Mesh(
+    new THREE.BoxGeometry(mainRidgeSpan + 0.18, 0.48 * ridgeScale, 0.36),
+    rMat
+  );
+  ridge.position.y = height + 0.22 * ridgeScale;
   group.add(ridge);
 
   if (chiwenScale >= 0.2) {
-    const cMat = chiwenMat || mats.chiwenGold;
     const cwGeo = getChiwenGeometry();
     [-1, 1].forEach((dir) => {
       const cw = new THREE.Mesh(cwGeo, cMat);
       cw.scale.set(dir * chiwenScale, chiwenScale, chiwenScale);
-      cw.position.set(dir * (ridgeLen / 2 - 0.1), height + 0.22 * chiwenScale, 0);
+      cw.position.set(dir * (mainRidgeSpan / 2 - 0.12), height + 0.20 * ridgeScale, 0);
       group.add(cw);
     });
   }
 
-  // 5. Four Hip Ridges (垂脊) + Sculpted Roof Beasts (垂脊走兽) marching down the wing corners!
-  const hipEndY = Math.min(1.15, eaveOverhang * 0.34) + 0.12;
-  const corners = [
-    [-totalW / 2, totalD / 2, -ridgeLen / 2],
-    [totalW / 2, totalD / 2, ridgeLen / 2],
-    [-totalW / 2, -totalD / 2, -ridgeLen / 2],
-    [totalW / 2, -totalD / 2, ridgeLen / 2],
-  ];
-  for (const [cx, cz, rx] of corners) {
-    const start = new THREE.Vector3(rx, height + 0.16, 0);
-    const end = new THREE.Vector3(cx, hipEndY, cz);
-    const dir = new THREE.Vector3().subVectors(end, start);
-    const len = dir.length();
-    const hipBar = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.3, len), rMat);
-    hipBar.position.copy(start).addScaledVector(dir, 0.5);
-    hipBar.lookAt(end);
-    group.add(hipBar);
-
-    // 5 miniature roof ridge beasts (走兽) perched near the upturned wing corner!
-    if (chiwenScale >= 0.5 && len > 4.5) {
-      const bMat = chiwenMat || mats.chiwenGold;
-      for (let b = 0; b < 5; b++) {
-        const bt = 0.72 + b * 0.062;
-        const bp = new THREE.Vector3().lerpVectors(start, end, bt);
-        const beast = new THREE.Mesh(
-          new THREE.ConeGeometry(0.11 * Math.min(1.2, chiwenScale), 0.34 * Math.min(1.2, chiwenScale), 6),
-          bMat
-        );
-        beast.position.set(bp.x, bp.y + 0.24, bp.z);
-        group.add(beast);
-      }
-    }
-  }
-
-  return enableShadows(group);
+  return enableShadows(outerGroup);
 }
 
 /**
@@ -785,21 +966,62 @@ export function buildConfigurableHall({
     group.add(plaque);
   }
 
+  // Helper: Multi-part sculpted gilded seated Buddha with stepped lotus throne & pointed mandorla halo
+  const buildSeatedBuddha = (scale = 1.0) => {
+    const b = new THREE.Group();
+    const s = scale;
+
+    // 2-tier lotus pedestal (束腰须弥莲座)
+    const plinth = new THREE.Mesh(new THREE.CylinderGeometry(0.66 * s, 0.76 * s, 0.34 * s, 14), mats.stoneDark);
+    plinth.position.y = 0.17 * s;
+    const waist = new THREE.Mesh(new THREE.CylinderGeometry(0.46 * s, 0.56 * s, 0.28 * s, 14), mats.goldStatue);
+    waist.position.y = 0.48 * s;
+    const lotusPetal = new THREE.Mesh(new THREE.CylinderGeometry(0.82 * s, 0.52 * s, 0.36 * s, 16), mats.goldStatue);
+    lotusPetal.position.y = 0.80 * s;
+
+    // Crossed meditation legs (结跏趺坐)
+    const legs = new THREE.Mesh(new THREE.SphereGeometry(0.68 * s, 14, 10), mats.goldStatue);
+    legs.scale.set(1.12, 0.42, 0.82);
+    legs.position.set(0, 1.12 * s, 0.06 * s);
+
+    // Tapered draped torso & rounded shoulders
+    const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.32 * s, 0.46 * s, 0.92 * s, 14), mats.goldStatue);
+    torso.position.y = 1.66 * s;
+    const shoulders = new THREE.Mesh(new THREE.SphereGeometry(0.44 * s, 12, 10), mats.goldStatue);
+    shoulders.scale.set(1.15, 0.55, 0.76);
+    shoulders.position.y = 2.04 * s;
+
+    // Serene head + ushnisha topknot (肉髻)
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.24 * s, 14, 12), mats.goldStatue);
+    head.position.y = 2.42 * s;
+    const ushnisha = new THREE.Mesh(new THREE.SphereGeometry(0.11 * s, 10, 8), mats.goldStatue);
+    ushnisha.position.y = 2.66 * s;
+
+    // Sculpted pointed leaf-arch mandorla flame halo (舟形火焰背光)
+    const hShape = new THREE.Shape();
+    hShape.moveTo(0, 0);
+    hShape.bezierCurveTo(0.82 * s, 0.15 * s, 0.92 * s, 1.35 * s, 0, 2.25 * s);
+    hShape.bezierCurveTo(-0.92 * s, 1.35 * s, -0.82 * s, 0.15 * s, 0, 0);
+    const haloGeo = new THREE.ExtrudeGeometry(hShape, { depth: 0.06 * s, bevelEnabled: false });
+    const halo = new THREE.Mesh(haloGeo, mats.chiwenGold);
+    halo.position.set(0, 1.02 * s, -0.34 * s);
+
+    b.add(plinth, waist, lotusPetal, legs, torso, shoulders, head, ushnisha, halo);
+    return b;
+  };
+
   // 6. Optional Interior Heritage Content
   if (interiorType === 'tangAltar') {
-    const altar = new THREE.Mesh(new THREE.BoxGeometry(width * 0.58, 1.1, depth * 0.36), mats.stoneLight);
-    altar.position.set(0, baseY + 0.55, -depth * 0.1);
+    const altar = new THREE.Mesh(new THREE.BoxGeometry(width * 0.58, 1.0, depth * 0.36), mats.stoneLight);
+    altar.position.set(0, baseY + 0.5, -depth * 0.1);
     group.add(altar);
     const count = bays >= 7 ? 7 : 5;
     for (let i = 0; i < count; i++) {
       const sx = -width * 0.24 + (i / (count - 1)) * width * 0.48;
       const isMain = Math.abs(i - (count - 1) / 2) < 1.2;
-      const sh = isMain ? 2.4 : 1.75;
-      const stat = new THREE.Mesh(new THREE.ConeGeometry(0.48, sh, 12), mats.goldStatue);
-      stat.position.set(sx, baseY + 1.1 + sh / 2, -depth * 0.1);
-      const head = new THREE.Mesh(new THREE.SphereGeometry(0.28, 12, 12), mats.goldStatue);
-      head.position.set(sx, baseY + 1.1 + sh + 0.12, -depth * 0.1);
-      group.add(stat, head);
+      const buddha = buildSeatedBuddha(isMain ? 0.95 : 0.72);
+      buddha.position.set(sx, baseY + 1.0, -depth * 0.1);
+      group.add(buddha);
     }
     const shield = new THREE.Mesh(new THREE.BoxGeometry(width * 0.85, colH * 0.78, depth * 0.75), mats.noPhotoShield);
     shield.position.set(0, baseY + colH * 0.42, 0);
@@ -815,36 +1037,42 @@ export function buildConfigurableHall({
     rightGold.position.set(width / 2 - 0.5, baseY + colH / 2, 0);
     group.add(backGold, leftGold, rightGold);
 
-    const innerLight = new THREE.PointLight(0xffcb66, 46, 20, 1.45);
+    const innerLight = new THREE.PointLight(0xffcb66, 48, 20, 1.45);
     innerLight.position.set(0, baseY + colH * 0.75, 0.5);
     group.add(innerLight);
 
+    // 5 Sculpted Ming Gilded Main Buddhas (药师/阿弥陀/释迦/毗卢遮那/弥勒) on Sumeru lotus altar
+    const altarBench = new THREE.Mesh(new THREE.BoxGeometry(width * 0.78, 0.65, 2.2), mats.timberRed);
+    altarBench.position.set(0, baseY + 0.32, -2.55);
+    group.add(altarBench);
+
     for (let i = 0; i < 5; i++) {
-      const bx = -5.6 + i * 2.8;
-      const lotus = new THREE.Mesh(new THREE.CylinderGeometry(0.82, 0.68, 1.0, 14), mats.goldStatue);
-      lotus.position.set(bx, baseY + 0.5, -2.5);
-      const body = new THREE.Mesh(new THREE.ConeGeometry(0.72, 2.2, 14), mats.goldStatue);
-      body.position.set(bx, baseY + 2.1, -2.5);
-      const halo = new THREE.Mesh(new THREE.TorusGeometry(0.75, 0.08, 8, 22), mats.goldStatue);
-      halo.position.set(bx, baseY + 3.1, -2.75);
-      group.add(lotus, body, halo);
+      const bx = -5.4 + i * 2.7;
+      const isCenter = i === 2;
+      const buddha = buildSeatedBuddha(isCenter ? 1.12 : 0.96);
+      buddha.position.set(bx, baseY + 0.65, -2.45);
+      group.add(buddha);
     }
 
+    // Layered Gilded Heavenly Pavilions (悬塑天宫楼阁) along upper back & flanking walls
     for (let i = 0; i < 7; i++) {
       const px = -6.5 + i * 2.15;
-      const miniPav = new THREE.Mesh(new THREE.BoxGeometry(1.4, 1.15, 0.9), mats.goldStatue);
-      miniPav.position.set(px, baseY + colH - 0.75, -depth / 2 + 1.15);
-      const miniRoof = new THREE.Mesh(new THREE.ConeGeometry(1.1, 0.55, 4), mats.roofGlazedGreen);
+      const miniPav = new THREE.Mesh(new THREE.BoxGeometry(1.35, 1.05, 0.85), mats.goldStatue);
+      miniPav.position.set(px, baseY + colH - 0.85, -depth / 2 + 1.15);
+      const miniRoof = new THREE.Mesh(new THREE.ConeGeometry(1.08, 0.52, 4), mats.roofGlazedGreen);
       miniRoof.rotation.y = Math.PI / 4;
-      miniRoof.position.set(px, baseY + colH + 0.05, -depth / 2 + 1.15);
+      miniRoof.position.set(px, baseY + colH - 0.08, -depth / 2 + 1.15);
       group.add(miniPav, miniRoof);
     }
     [-1, 1].forEach((side) => {
       for (let j = 0; j < 4; j++) {
         const pz = -3.2 + j * 2.1;
-        const sp = new THREE.Mesh(new THREE.BoxGeometry(0.95, 1.15, 1.35), mats.goldStatue);
+        const sp = new THREE.Mesh(new THREE.BoxGeometry(0.92, 1.05, 1.32), mats.goldStatue);
         sp.position.set(side * (width / 2 - 1.1), baseY + colH - 0.85, pz);
-        group.add(sp);
+        const sRoof = new THREE.Mesh(new THREE.ConeGeometry(0.88, 0.45, 4), mats.roofGlazedGreen);
+        sRoof.rotation.y = Math.PI / 4;
+        sRoof.position.set(side * (width / 2 - 1.1), baseY + colH - 0.12, pz);
+        group.add(sp, sRoof);
       }
     });
   } else if (interiorType === 'songStatues') {
