@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { buildMonumentModel } from './archBuilder.js';
+import { getPBRMaterials } from './pbrMaterials.js';
+import { AtmosphereSystem } from './atmosphere.js';
 import { computeSunPosition, computeSunArc, sunToVector3 } from './solar.js';
 import { computeOpticalFOV } from './optics.js';
 
@@ -8,11 +10,7 @@ const DEG2RAD = Math.PI / 180;
 const RAD2DEG = 180 / Math.PI;
 
 /**
- * Interactive 3D Photography Scene Manager
- * Supports:
- *  - 'split': 3D Orbit Sandbox + live bottom-right α6400/iPhone optical viewfinder inset (PiP)
- *  - 'evf': Full-viewport optical camera viewfinder with exact APS-C 3:2 or iPhone 4:3 crop & FOV
- *  - 'sandbox': Full-viewport 3D Orbit Sandbox
+ * Interactive 3D Photography Scene Manager (v2.0 — Physical Sky + PMREM IBL + PBR Shadows)
  */
 export class SceneManager {
   constructor(container, onStationPick) {
@@ -20,71 +18,73 @@ export class SceneManager {
     this.onStationPick = onStationPick;
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x1f2836);
-    this.scene.fog = new THREE.FogExp2(0x1f2836, 0.0022);
 
     // Sandbox Orbit Camera
-    this.sandboxCam = new THREE.PerspectiveCamera(46, 1.5, 0.5, 420);
+    this.sandboxCam = new THREE.PerspectiveCamera(45, 1.5, 0.5, 1200);
     this.sandboxCam.position.set(34, 24, 42);
 
     // Real Optical Photographer Camera (driven by exact APS-C / iPhone lens FOV!)
-    this.photoCam = new THREE.PerspectiveCamera(60, 1.5, 0.25, 360);
+    this.photoCam = new THREE.PerspectiveCamera(60, 1.5, 0.25, 1200);
 
-    // Renderer
+    // Renderer with ACES Filmic cinematic tone mapping & soft shadows
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance', preserveDrawingBuffer: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.toneMappingExposure = 1.02;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.container.appendChild(this.renderer.domElement);
+
+    // Physical Sky + PMREM IBL + Shanxi Mountain Horizon
+    this.atmosphere = new AtmosphereSystem(this.scene, this.renderer);
 
     // OrbitControls for sandbox view
     this.controls = new OrbitControls(this.sandboxCam, this.renderer.domElement);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.07;
-    this.controls.maxPolarAngle = Math.PI * 0.49;
+    this.controls.maxPolarAngle = Math.PI * 0.492;
     this.controls.minDistance = 8;
-    this.controls.maxDistance = 165;
+    this.controls.maxDistance = 155;
 
     // Scene Layers
     this.groundGroup = new THREE.Group();
     this.compassGroup = new THREE.Group();
     this.sunGroup = new THREE.Group();
     this.monumentWrapper = new THREE.Group();
-    this.markersGroup = new THREE.Group(); // Tripod pins & active camera frustum
+    this.markersGroup = new THREE.Group();
     this.scene.add(this.groundGroup, this.compassGroup, this.sunGroup, this.monumentWrapper, this.markersGroup);
 
-    // Lights (including warm Shanxi limestone courtyard bounce light so deep eaves & dougong stay legible!)
-    this.hemiLight = new THREE.HemisphereLight(0xd4e6ff, 0xc9b292, 1.05);
+    // Physical Sunlight + Warm Courtyard Stone Bounce Fill
+    this.hemiLight = new THREE.HemisphereLight(0xd6e8ff, 0xbfa688, 0.72);
     this.scene.add(this.hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight(0xfff1d6, 2.5);
+    this.sunLight = new THREE.DirectionalLight(0xfff1d6, 3.0);
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.set(2048, 2048);
     this.sunLight.shadow.camera.near = 5;
-    this.sunLight.shadow.camera.far = 220;
-    const d = 62;
+    this.sunLight.shadow.camera.far = 240;
+    const d = 64;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
     this.sunLight.shadow.camera.bottom = -d;
-    this.sunLight.shadow.bias = -0.0005;
+    this.sunLight.shadow.bias = -0.00045;
+    this.sunLight.shadow.normalBias = 0.03;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
-    this.fillLight = new THREE.DirectionalLight(0x9ebde6, 0.55);
+    this.fillLight = new THREE.DirectionalLight(0x9bbce6, 0.35);
     this.fillLight.position.set(-40, 28, -30);
     this.scene.add(this.fillLight);
 
-    // Upward courtyard stone bounce light illuminating deep under-eave dougong brackets (non-shadow-casting)
-    this.bounceLight = new THREE.DirectionalLight(0xffdfb0, 0.72);
+    // Warm upward stone courtyard bounce illuminating deep under-eave carved dougong & rafters!
+    this.bounceLight = new THREE.DirectionalLight(0xffdfb0, 0.65);
     this.bounceLight.position.set(16, -24, 34);
     this.scene.add(this.bounceLight);
 
     // State
-    this.viewMode = 'split'; // 'split' | 'evf' | 'sandbox'
+    this.viewMode = 'split';
     this.showCompass = true;
     this.cutaway = false;
     this.monument = null;
@@ -94,7 +94,6 @@ export class SceneManager {
     this.weathervaneObj = null;
     this.pipRect = { x: 0, y: 0, w: 0, h: 0 };
 
-    // Smooth camera lerp target
     this.lerpActive = false;
     this.lerpCamPos = new THREE.Vector3();
     this.lerpTarget = new THREE.Vector3();
@@ -106,21 +105,22 @@ export class SceneManager {
   }
 
   buildEnvironment() {
-    // Ground terrain disc (subtle Shanxi warm loess courtyard stone)
+    const mats = getPBRMaterials();
+
+    // High-resolution PBR flagged stone courtyard ground extending seamlessly to mountain foothills!
     const groundGeo = new THREE.CircleGeometry(155, 64);
-    const groundMat = new THREE.MeshStandardMaterial({ color: 0x3b352e, roughness: 0.96, metalness: 0.02 });
-    const ground = new THREE.Mesh(groundGeo, groundMat);
+    const ground = new THREE.Mesh(groundGeo, mats.groundStone);
     ground.rotation.x = -Math.PI / 2;
     ground.receiveShadow = true;
     this.groundGroup.add(ground);
 
-    // Subtle concentric distance scale rings (10m, 20m, 35m, 55m) for real photography distance estimation!
+    // Subtle concentric distance scale rings (10m, 20m, 35m, 55m)
     [10, 20, 35, 55].forEach((r) => {
-      const ringGeo = new THREE.RingGeometry(r - 0.08, r + 0.08, 72);
+      const ringGeo = new THREE.RingGeometry(r - 0.07, r + 0.07, 72);
       const ringMat = new THREE.MeshBasicMaterial({
-        color: 0x7b7163,
+        color: 0xc2b59f,
         transparent: true,
-        opacity: r === 20 ? 0.34 : 0.2,
+        opacity: r === 20 ? 0.28 : 0.16,
         side: THREE.DoubleSide,
       });
       const ring = new THREE.Mesh(ringGeo, ringMat);
@@ -334,58 +334,54 @@ export class SceneManager {
       ray.visible = sun.elevation > 0.5 && weather !== 'overcast' && !this.monument.isIndoorOnly;
     }
 
-    // Lighting and atmospheric sky response
+    // Update Physical Sky + PMREM IBL reflections + 360° mountain horizon
+    this.atmosphere.update({
+      sunVec: vec,
+      sunEl: sun.elevation,
+      weather,
+      isIndoorOnly: !!this.monument.isIndoorOnly,
+    });
+
+    // Physically calibrated sunlight + warm courtyard stone bounce
     if (this.monument.isIndoorOnly) {
-      this.scene.background.setHex(0x161412);
-      this.scene.fog.color.setHex(0x161412);
-      this.sunLight.intensity = 0.25;
-      this.hemiLight.intensity = 0.85;
-      this.fillLight.intensity = 0.45;
-      this.bounceLight.intensity = 0.35;
+      this.sunLight.intensity = 0.2;
+      this.hemiLight.intensity = 0.7;
+      this.fillLight.intensity = 0.35;
+      this.bounceLight.intensity = 0.3;
     } else if (weather === 'overcast') {
-      const dayFactor = THREE.MathUtils.clamp((sun.elevation + 3) / 14, 0.18, 1);
-      const skyCol = new THREE.Color(0x2a3038).lerp(new THREE.Color(0x838d98), dayFactor);
-      this.scene.background.copy(skyCol);
-      this.scene.fog.color.copy(skyCol);
-      this.sunLight.position.set(vec.x, Math.max(vec.y, 20), vec.z);
-      this.sunLight.color.setHex(0xe5edf7);
-      this.sunLight.intensity = 0.72 * dayFactor;
+      const dayFactor = THREE.MathUtils.clamp((sun.elevation + 3) / 14, 0.2, 1);
+      this.sunLight.position.set(vec.x, Math.max(vec.y, 24), vec.z);
+      this.sunLight.color.setHex(0xe8eff8);
+      this.sunLight.intensity = 0.8 * dayFactor;
       this.hemiLight.color.setHex(0xdce5f0);
       this.hemiLight.groundColor.setHex(0xb8a58e);
-      this.hemiLight.intensity = 1.65 * dayFactor;
-      this.fillLight.intensity = 0.65 * dayFactor;
-      this.bounceLight.intensity = 0.65 * dayFactor;
-    } else if (sun.elevation <= 0) {
+      this.hemiLight.intensity = 1.35 * dayFactor;
+      this.fillLight.intensity = 0.45 * dayFactor;
+      this.bounceLight.intensity = 0.55 * dayFactor;
+    } else if (sun.elevation <= 0.2) {
       // Blue hour twilight!
-      const blueFactor = THREE.MathUtils.clamp((sun.elevation + 6) / 6, 0.2, 1);
-      const skyCol = new THREE.Color(0x0b101d).lerp(new THREE.Color(0x233d6b), blueFactor);
-      this.scene.background.copy(skyCol);
-      this.scene.fog.color.copy(skyCol);
+      const blueFactor = THREE.MathUtils.clamp((sun.elevation + 6) / 6, 0.25, 1);
       this.sunLight.position.set(vec.x, 8, vec.z);
-      this.sunLight.color.setHex(0x7ca2de);
-      this.sunLight.intensity = 0.45 * blueFactor;
+      this.sunLight.color.setHex(0x88ade8);
+      this.sunLight.intensity = 0.55 * blueFactor;
       this.hemiLight.color.setHex(0x6d92cf);
-      this.hemiLight.groundColor.setHex(0x52463a);
-      this.hemiLight.intensity = 0.92 * blueFactor;
-      this.fillLight.intensity = 0.35;
-      this.bounceLight.intensity = 0.28 * blueFactor;
+      this.hemiLight.groundColor.setHex(0x4f4438);
+      this.hemiLight.intensity = 0.75 * blueFactor;
+      this.fillLight.intensity = 0.25;
+      this.bounceLight.intensity = 0.25 * blueFactor;
     } else {
-      // Clear crisp winter sunlight + strong courtyard stone bounce into deep timber eaves
-      const goldenT = THREE.MathUtils.clamp(sun.elevation / 20, 0, 1);
-      const skyCol = new THREE.Color(0x4b5870).lerp(new THREE.Color(0x6290c4), goldenT);
-      const sunCol = new THREE.Color(0xffa452).lerp(new THREE.Color(0xfff5e0), goldenT);
-      this.scene.background.copy(skyCol);
-      this.scene.fog.color.copy(skyCol);
-      this.sunLight.position.set(vec.x, Math.max(vec.y, 4), vec.z);
+      // Crisp Shanxi winter sunlight (rich amber-gold under 16°, bright clean winter white higher)
+      const goldenT = THREE.MathUtils.clamp(sun.elevation / 18, 0, 1);
+      const sunCol = new THREE.Color(0xff9a44).lerp(new THREE.Color(0xfff5e4), goldenT);
+      this.sunLight.position.set(vec.x, Math.max(vec.y, 5), vec.z);
       this.sunLight.color.copy(sunCol);
-      this.sunLight.intensity = THREE.MathUtils.lerp(1.9, 2.95, goldenT);
-      this.hemiLight.color.setHex(0xd6e8ff);
-      this.hemiLight.groundColor.setHex(0xc8b292);
-      this.hemiLight.intensity = THREE.MathUtils.lerp(0.95, 1.32, goldenT);
-      this.fillLight.intensity = 0.52;
-      // Aim upward courtyard bounce roughly from the sunlit ground direction!
+      this.sunLight.intensity = THREE.MathUtils.lerp(2.45, 3.35, goldenT);
+      this.hemiLight.color.setHex(0xcbe2ff);
+      this.hemiLight.groundColor.setHex(0xbfa78a);
+      this.hemiLight.intensity = THREE.MathUtils.lerp(0.62, 0.88, goldenT);
+      this.fillLight.intensity = 0.35;
       this.bounceLight.position.set(vec.x * 0.45, -24, vec.z * 0.45);
-      this.bounceLight.intensity = THREE.MathUtils.lerp(0.65, 0.85, goldenT);
+      this.bounceLight.intensity = THREE.MathUtils.lerp(0.55, 0.78, goldenT);
     }
 
     return sun;
@@ -670,12 +666,10 @@ export class SceneManager {
     const h = this.height || this.container.clientHeight;
     if (!w || !h) return;
 
-    this.renderer.setScissorTest(true);
-
     if (this.viewMode === 'evf') {
       // Full-screen Optical Camera EVF Viewfinder (letterboxed/pillarboxed to exact 3:2 or 4:3 sensor aspect!)
+      this.renderer.setScissorTest(false);
       this.renderer.setViewport(0, 0, w, h);
-      this.renderer.setScissor(0, 0, w, h);
       this.renderer.setClearColor(0x0b0a09, 1);
       this.renderer.clear();
 
@@ -689,7 +683,6 @@ export class SceneManager {
       const vx = Math.floor((w - vw) / 2);
       const vy = Math.floor((h - vh) / 2);
 
-      // Hide helper overlays inside real optical camera viewfinder!
       const prevMarkers = this.markersGroup.visible;
       const prevCompass = this.compassGroup.visible;
       const prevSun = this.sunGroup.visible;
@@ -701,9 +694,11 @@ export class SceneManager {
       this.sunGroup.visible = false;
       if (fa) fa.visible = false;
 
+      this.renderer.setScissorTest(true);
       this.renderer.setViewport(vx, vy, vw, vh);
       this.renderer.setScissor(vx, vy, vw, vh);
       this.renderer.render(this.scene, this.photoCam);
+      this.renderer.setScissorTest(false);
 
       this.markersGroup.visible = prevMarkers;
       this.compassGroup.visible = prevCompass;
@@ -712,9 +707,9 @@ export class SceneManager {
       return;
     }
 
-    // Main 3D Orbit Sandbox Pass
+    // Main 3D Orbit Sandbox Pass — scissorTest OFF so full 2048x2048 shadow map renders cleanly!
+    this.renderer.setScissorTest(false);
     this.renderer.setViewport(0, 0, w, h);
-    this.renderer.setScissor(0, 0, w, h);
     this.renderer.render(this.scene, this.sandboxCam);
 
     // Live Picture-in-Picture (PiP) Real-Time Optical Camera Viewfinder in bottom-right!
@@ -726,11 +721,10 @@ export class SceneManager {
         : Math.min(286, Math.max(195, Math.round(w * 0.30)));
       const pipH = Math.round(pipW / aspect);
       const marginRight = isCompact ? 10 : 14;
-      const marginBottom = isCompact ? 96 : 78; // Clear bottom solar bar
+      const marginBottom = isCompact ? 96 : 78;
       const pipX = w - pipW - marginRight;
-      const pipYBottom = marginBottom; // WebGL bottom-left origin
+      const pipYBottom = marginBottom;
 
-      // Store HTML top-left coordinates so our crisp EVF frame bezel aligns pixel-perfectly!
       this.pipRect = {
         x: pipX,
         y: h - pipYBottom - pipH,
@@ -749,9 +743,15 @@ export class SceneManager {
       this.sunGroup.visible = false;
       if (fa) fa.visible = false;
 
+      // Reuse already-updated shadow map from main pass!
+      const prevShadowAuto = this.renderer.shadowMap.autoUpdate;
+      this.renderer.shadowMap.autoUpdate = false;
+      this.renderer.setScissorTest(true);
       this.renderer.setViewport(pipX, pipYBottom, pipW, pipH);
       this.renderer.setScissor(pipX, pipYBottom, pipW, pipH);
       this.renderer.render(this.scene, this.photoCam);
+      this.renderer.setScissorTest(false);
+      this.renderer.shadowMap.autoUpdate = prevShadowAuto;
 
       this.markersGroup.visible = prevMarkers;
       this.compassGroup.visible = prevCompass;

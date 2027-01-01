@@ -863,14 +863,16 @@ input[type="range"] {
     overflow: visible;
   }
   .inspector-body { overflow: visible; }
-  .stage-top-hud { top: 8px; left: 8px; right: 8px; gap: 6px; }
-  .hud-title-card { max-width: 220px; padding: 5px 8px; }
-  .hud-monument-name { font-size: 13.5px; }
+  .stage-top-hud { top: 8px; left: 8px; right: 8px; gap: 6px; align-items: flex-start; }
+  .hud-title-card { flex: 1; min-width: 0; max-width: calc(100% - 134px); padding: 5px 8px; }
+  .hud-monument-name { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .hud-badge { font-size: 10px; padding: 1px 5px; }
   .hud-subline { display: none; }
-  .hud-tool-btn { padding: 4px 7px; font-size: 11px; }
+  .hud-quick-tools { flex-shrink: 0; max-width: 128px; gap: 4px; justify-content: flex-end; }
+  .hud-tool-btn { padding: 4px 6px; font-size: 10.5px; white-space: nowrap; }
   .stage-bottom-bar { left: 8px; right: 8px; bottom: 8px; padding: 6px 8px; gap: 6px; }
   .solar-presets { display: none; }
-  .evf-hud { padding: 48px 10px 76px; }
+  .evf-hud { padding: 52px 10px 76px; }
   .evf-telemetry-bar {
     gap: 4px 9px;
     padding: 4px 8px;
